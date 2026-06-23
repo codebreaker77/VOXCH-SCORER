@@ -1,48 +1,90 @@
-# 🔮 VOXCH Scorer
+# VOXCH Scorer
 
-Welcome to the **VOXCH Scorer** open-source repository! This standalone module powers the complex, multi-layered reputation and credibility grading algorithm for the [VOXCH](https://voxch.com) advertising network and analytics platform.
+The VOXCH Scorer is a standalone reputation and credibility grading algorithm used to power the VOXCH analytics platform. It evaluates the credibility of crypto analysts and content creators by fusing off-chain social traction with on-chain wallet verification.
 
-VOXCH Scorer is designed to objectively evaluate the credibility and influence of crypto analysts, Key Opinion Leaders (KOLs), and content creators by analyzing both their off-chain social traction and their verified on-chain wallet activity across multiple ecosystems (EVM and Solana).
+## Core Architecture
 
-## 🌟 Key Features
+The algorithm synthesizes data through four primary processing modules, outputting a normalized Trust Score between 0 and 100.
 
-* **Advanced Elo-Like Rating System**: Dynamically adjusts analyst scores based on the success/failure of their market calls, mimicking competitive matchmaking ratings.
-* **Temporal Decay Mechanics**: Ensures that recent activity is weighted more heavily than past performance. Credibility requires consistent, modern accuracy—you can't coast on a good call from three years ago.
-* **Meta-Gaming Resistance (Sybil Defense)**: Employs sophisticated heuristics to detect and penalize artificial engagement, wash trading, or coordinated bot networks attempting to inflate an analyst's score.
-* **Multi-Chain Wallet Integration**: Natively interfaces with EVM (Ethereum, Base, Arbitrum) and Solana to verify actual "skin in the game" by mapping social claims to immutable on-chain behavior.
-* **Dynamic Difficulty Adjustments**: Scales the reward/penalty ratio based on the objective difficulty of the market environment or the specific asset being analyzed.
+1. **Elo Rating System**: Core probability distribution and ranking mechanics.
+2. **Difficulty Modifiers**: Adjustments based on asset volatility and call magnitude.
+3. **Temporal Decay**: Exponential weighting emphasizing modern accuracy.
+4. **Meta-Gaming Resistance**: Sybil defense and anomaly detection.
 
-## 📂 Architecture
+## 1. Elo Rating Mechanics
 
-The scoring engine is broken down into modular components:
+The scorer utilizes a modified Elo rating system to track performance over time. Analysts begin at a baseline rating of 1000. Each prediction is treated as a "match" against the market.
 
-* `elo.ts`: Core ranking mechanics and probability distributions.
-* `difficulty.ts`: Volatility and market-condition modifiers.
-* `meta-gaming.ts`: Anti-manipulation and anomaly detection algorithms.
-* `index.ts`: The primary orchestrator that fuses off-chain and on-chain data into a final 0-100 `Trust Score`.
+### Expected Outcome
 
-## 🤝 Open Source Commitment
+The probability of an analyst making a correct prediction is calculated based on their current Elo rating ($R_a$) and the difficulty of the prediction, mapped to a challenge rating ($R_d$):
 
-We believe that reputation and influence should be transparent. By open-sourcing the VOXCH Scorer, we aim to build trust with our community, allow analysts to audit how their scores are generated, and invite the broader Web3 ecosystem to contribute to a fairer, more objective standard for crypto credibility.
+$$E = \frac{1}{1 + 10^{(R_d - R_a) / 400}}$$
 
-## 🚀 Getting Started
+The challenge rating $R_d$ is derived from the difficulty score $S_d$ (ranging from 0.5 to 3.0), mathematically modeled as:
 
-To utilize the engine in your own project:
+$$R_d = 800 + \frac{S_d - 0.5}{2.5} \times 1000$$
+
+### Rating Updates
+
+After a prediction resolves, the rating is updated using a dynamic $K$-factor that scales down as the number of processed predictions ($N$) increases, ensuring volatility stabilizes for established analysts:
+
+$$K = \begin{cases} 
+40 & \text{if } N < 10 \\
+25 & \text{if } 10 \le N < 50 \\
+15 & \text{if } N \ge 50 
+\end{cases}$$
+
+The new rating $R_a'$ is computed by comparing the actual outcome ($A \in \{0, 1\}$) against the expected outcome ($E$):
+
+$$R_a' = R_a + K \times (A - E)$$
+
+On-chain wallet scores penalize incorrect predictions. If the verified on-chain score ($S_{oc}$) is below 60, negative deltas are amplified by a factor of 1.5, while positive deltas are severely dampened.
+
+## 2. Difficulty and Magnitude Computation
+
+Not all market calls are equal. The difficulty score $S_d$ is determined by four factors: Magnitude ($M$), Volatility ($V$), Precision ($P$), and Contrariance ($C$).
+
+$$Raw Score = 0.45M + 0.20\left(\frac{V}{1.2}\right) + 0.20P + 0.15(C - 1)$$
+$$S_d = \max(0.5, \min(3.0, 0.5 + Raw Score \times 2.5))$$
+
+Magnitude accuracy ensures analysts do not receive full credit for correctly predicting a direction but failing to capture the projected move. The magnitude score $S_m$ penalizes under-achieving targets heavily, applying an asymmetric deviation formula:
+
+$$\Delta = \begin{cases} 
+(R - 1.0) \times 0.4 & \text{if } R \ge 1.0 \\
+(1.0 - R) \times 0.7 & \text{if } R < 1.0 
+\end{cases}$$
+$$S_m = \max(0, \min(1, 1.0 - \Delta))$$
+
+Where $R$ is the ratio of the actual market move to the predicted market move.
+
+## 3. Meta-Gaming Penalties
+
+To prevent systemic manipulation, the engine evaluates predictions against heuristics to detect fraudulent activity. Penalties ($P_m$) subtract directly from the final Trust Score.
+
+* **Retroactive Calling**: Predictions logged with low confidence and no entry point. (Penalty: 4 points)
+* **Expired Unclaimed**: Active predictions that missed targets and were abandoned to decay. (Penalty: 4 points)
+* **Herd Following**: Extreme direction biases, such as longing >85% of the time. (Penalty: 5 points)
+* **Hyperbole**: High frequency of engagement-bait keywords compared to technical output. (Penalty: 6 points)
+
+The maximum cumulative meta-gaming penalty is capped at 12 points to prevent total score zeroing from automated flag edge cases.
+
+## Usage
 
 ```bash
 npm install
-# or
-yarn install
 ```
 
-Import the main orchestrator:
 ```typescript
 import { calculateFinalScore } from './voxch-scorer';
 
-const score = calculateFinalScore(socialMetrics, onchainData);
-console.log(`Analyst Trust Score: ${score.finalRating}`);
+const analystData = { ... };
+const onchainVerification = { ... };
+
+const score = calculateFinalScore(analystData, onchainVerification);
+console.log(`Final Trust Score: ${score.finalRating}`);
 ```
 
-## 📄 License
+## License
 
-This project is licensed under the MIT License - see the LICENSE file for details.
+This project is licensed under the MIT License.
